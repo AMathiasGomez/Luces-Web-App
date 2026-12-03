@@ -5,24 +5,28 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Luces Mic</title>
 <style>
-:root{--bg:#0d1016;--pn:#161b24;--tx:#e9edf3;--mu:#8793a3;--ac:#2979ff}
+:root{--bg:#0d1016;--tx:#e9edf3;--mu:#8793a3;--ac:#2979ff}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.4 system-ui,-apple-system,sans-serif;padding:max(18px,env(safe-area-inset-top)) 18px max(28px,env(safe-area-inset-bottom))}
 main{max-width:440px;margin:auto;display:grid;gap:22px}
 h1{font-size:22px;font-weight:600;margin:0}
-#sw{height:150px;border-radius:22px;background:#000;transition:box-shadow .08s}
+#sw{height:130px;border-radius:22px;background:#000;transition:box-shadow .08s}
+#wb{position:relative;width:min(100%,290px);aspect-ratio:1;margin:auto;touch-action:none;user-select:none;-webkit-user-select:none}
+#wheel{width:100%;height:100%;display:block;border-radius:50%}
+#mk{position:absolute;width:28px;height:28px;margin:-14px 0 0 -14px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 1px #0008,0 2px 8px #0008;pointer-events:none}
 .row{display:grid;gap:18px}
 label{display:grid;gap:8px;color:var(--mu);font-size:14px}
 label span{display:flex;justify-content:space-between}
 label b{color:var(--tx);font-weight:500}
 input[type=range]{width:100%;accent-color:var(--ac)}
-input[type=color]{width:100%;height:46px;border:0;border-radius:10px;background:none;padding:0}
 .m{height:12px;border-radius:6px;background:#0a0c11;position:relative;overflow:hidden}
 #bar{height:100%;width:0;background:var(--mu)}
 #th{position:absolute;top:0;bottom:0;width:2px;background:#fff}
 .bt{display:grid;gap:10px}
 button{font:inherit;font-weight:600;padding:15px;border:0;border-radius:12px;background:var(--ac);color:#fff}
 button.sec{background:#252d3a}
+select{font:inherit;padding:12px;border-radius:10px;border:0;background:#252d3a;color:var(--tx)}
+[hidden]{display:none!important}
 #st{color:var(--mu);font-size:14px;min-height:20px}
 </style>
 </head>
@@ -31,9 +35,10 @@ button.sec{background:#252d3a}
 <h1>Luces Mic</h1>
 <div id="sw"></div>
 <div class="m" title="Volumen del micrófono"><div id="bar"></div><div id="th"></div></div>
+<div id="wb"><canvas id="wheel"></canvas><div id="mk"></div></div>
 
 <div class="row">
-<label>Color<input type="color" id="color"></label>
+<label id="srcl" hidden>Fuente de sonido<select id="src"><option value="mic">Micrófono</option><option value="pc">Audio del PC (música)</option></select></label>
 <label><span>Sensibilidad <b id="sensv"></b></span><input type="range" id="sens" min="1" max="100"></label>
 <label><span>Ruido ignorado <b id="floorv"></b></span><input type="range" id="floor" min="0" max="40"></label>
 <label><span>Brillo en silencio <b id="minv"></b></span><input type="range" id="min" min="0" max="40"></label>
@@ -42,37 +47,62 @@ button.sec{background:#252d3a}
 
 <div class="bt">
 <button id="con">Conectar tira</button>
-<button id="mic" class="sec">Activar micrófono</button>
+<button id="mic" class="sec">Activar sonido</button>
 <div id="st"></div>
 </div>
 </main>
 
 <script>
 const $=id=>document.getElementById(id);
-const S={color:'#2979ff',sens:25,floor:6,min:5,rel:85};
+const S={src:'mic',h:220,s:1,sens:25,floor:6,min:5,rel:85};
 try{Object.assign(S,JSON.parse(localStorage.lucesmic||'{}'))}catch(e){}
-let ch=null,dev=null,ctx,stream,an,buf,micOn=false,v=0,last='',busy=false;
+let ch=null,dev=null,ctx,stream,an,buf,micOn=false,micWanted=false,v=0,last='',busy=false,rc=false,wl=null;
 const st=t=>$('st').textContent=t;
+const save=()=>{try{localStorage.lucesmic=JSON.stringify(S)}catch(e){}};
 const U=h=>`0000${h}-0000-1000-8000-00805f9b34fb`;
 const SV=['fff0','ffe0','ffe5','ffd0','ff00'].map(U);
 const PREF=['fff3','ffe9','ffe1'].map(U);
 const em=e=>(e&&(e.message||e.name))||(typeof e==='string'?e:JSON.stringify(e));
-const save=()=>{try{localStorage.lucesmic=JSON.stringify(S)}catch(e){}};
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
 
-for(const k of Object.keys(S)){
+/* ---------- Color: rueda ---------- */
+function hsv(h,s,x){const f=n=>{const k=(n+h/60)%6;return x-x*s*Math.max(0,Math.min(k,4-k,1))};return[f(5),f(3),f(1)].map(c=>Math.round(c*255))}
+const cv=$('wheel'),N=560,R=N/2;cv.width=cv.height=N;
+(()=>{
+  const c=cv.getContext('2d'),im=c.createImageData(N,N);
+  for(let y=0;y<N;y++)for(let x=0;x<N;x++){
+    const dx=x+.5-R,dy=y+.5-R,r=Math.hypot(dx,dy),i=(y*N+x)*4;
+    if(r>R)continue;
+    const h=(Math.atan2(dy,dx)*180/Math.PI+360)%360,[a,b,d]=hsv(h,r/R,1);
+    im.data[i]=a;im.data[i+1]=b;im.data[i+2]=d;im.data[i+3]=Math.min(255,(R-r)*255);
+  }
+  c.putImageData(im,0,0);
+})();
+function mark(){
+  const w=$('wb').clientWidth,a=S.h*Math.PI/180,r=S.s*w/2;
+  $('mk').style.left=w/2+r*Math.cos(a)+'px';
+  $('mk').style.top=w/2+r*Math.sin(a)+'px';
+  $('mk').style.background=`rgb(${hsv(S.h,S.s,1).join()})`;
+}
+function pick(e){
+  const b=cv.getBoundingClientRect(),dx=e.clientX-b.left-b.width/2,dy=e.clientY-b.top-b.height/2;
+  S.h=(Math.atan2(dy,dx)*180/Math.PI+360)%360;
+  S.s=Math.min(1,Math.hypot(dx,dy)/(b.width/2));
+  save();mark();
+}
+let drag=false;const wb=$('wb');
+wb.onpointerdown=e=>{drag=true;wb.setPointerCapture(e.pointerId);pick(e)};
+wb.onpointermove=e=>{if(drag)pick(e)};
+wb.onpointerup=wb.onpointercancel=()=>{drag=false};
+addEventListener('resize',mark);mark();
+
+for(const k of ['sens','floor','min','rel']){
   const el=$(k);el.value=S[k];
-  const upd=()=>{
-    S[k]=el.type==='range'?+el.value:el.value;
-    const o=$(k+'v');if(o)o.textContent=S[k];
-    $('th').style.left=S.floor+'%';
-    document.documentElement.style.setProperty('--ac',S.color);
-    save();
-  };
+  const upd=()=>{S[k]=+el.value;$(k+'v').textContent=S[k];$('th').style.left=S.floor+'%';save()};
   el.addEventListener('input',upd);upd();
 }
 
-const rgb=h=>[1,3,5].map(i=>parseInt(h.substr(i,2),16));
-
+/* ---------- Envío a la tira ---------- */
 async function send(r,g,b,key){
   busy=true;
   try{
@@ -95,51 +125,117 @@ function tick(){
     target=m+(1-m)*Math.pow(x,.7);
   }
   v+=(target-v)*(target>v?.7:1-S.rel/100);
-  const [r,g,b]=rgb(S.color).map(c=>Math.round(c*v));
+  const [r,g,b]=hsv(S.h,S.s,v);
   $('sw').style.background=`rgb(${r},${g},${b})`;
   $('sw').style.boxShadow=`0 0 ${60*v}px rgba(${r},${g},${b},${.6*v})`;
   const key=r+','+g+','+b;
   if(ch&&!busy&&key!==last)send(r,g,b,key);
 }
-setInterval(tick,40);
+try{
+  const w=new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),40)'])));
+  w.onmessage=tick;
+}catch(e){setInterval(tick,40)}
+
+/* ---------- Conexión ---------- */
+async function link(){
+  const g=await dev.gatt.connect();
+  ch=null;let fb=null;
+  for(const su of SV){
+    let sv;try{sv=await g.getPrimaryService(su)}catch(e){continue}
+    let cs=[];try{cs=await sv.getCharacteristics()}catch(e){}
+    for(const c of cs){
+      if(PREF.includes(c.uuid)){ch=c;break}
+      if(!fb&&(!c.properties||c.properties.write||c.properties.writeWithoutResponse))fb=c;
+    }
+    if(ch)break;
+  }
+  ch=ch||fb;
+  if(!ch)throw Error('no encontré el canal de escritura de la tira');
+  last='';$('con').textContent='Conectada';st('Conectado a '+dev.name);
+}
+
+async function reconnect(){
+  if(!dev||ch||rc||document.hidden)return;
+  rc=true;
+  for(let i=0;i<4&&!ch&&!document.hidden;i++){
+    try{st('Reconectando…');await link()}catch(e){await wait(1000)}
+  }
+  if(!ch)st('No pude reconectar. Toca "Conectar tira".');
+  rc=false;
+}
+
+const onDrop=()=>{ch=null;last='';$('con').textContent='Conectar tira';st('Desconectado');reconnect()};
 
 $('con').onclick=async()=>{
   if(!navigator.bluetooth){st('Este navegador no tiene Bluetooth web. En iPhone usa Bluefy; en PC, Chrome o Edge.');return}
+  wake();
   try{
+    if(dev&&!ch){try{st('Reconectando…');await link();return}catch(e){}}
     st('Buscando…');
     dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:SV});
-    dev.addEventListener('gattserverdisconnected',()=>{ch=null;last='';st('Desconectado');$('con').textContent='Conectar tira'});
-    const g=await dev.gatt.connect();
-    let fb=null;
-    for(const su of SV){
-      let sv;try{sv=await g.getPrimaryService(su)}catch(e){continue}
-      let cs=[];try{cs=await sv.getCharacteristics()}catch(e){}
-      for(const c of cs){
-        if(PREF.includes(c.uuid)){ch=c;break}
-        if(!fb&&(!c.properties||c.properties.write||c.properties.writeWithoutResponse))fb=c;
-      }
-      if(ch)break;
-    }
-    ch=ch||fb;
-    if(!ch)throw Error('no encontré el canal de escritura de la tira');
-    st('Conectado a '+dev.name);$('con').textContent='Conectada';
+    dev.addEventListener('gattserverdisconnected',onDrop);
+    await link();
   }catch(e){st('Error: '+em(e))}
 };
 
-$('mic').onclick=async()=>{
-  if(micOn){
-    micOn=false;stream.getTracks().forEach(t=>t.stop());
-    $('bar').style.width=0;$('mic').textContent='Activar micrófono';return;
-  }
+/* ---------- Micrófono ---------- */
+async function startMic(){
+  const aud={echoCancellation:false,noiseSuppression:false,autoGainControl:false};
+  const pc=S.src==='pc';
+  stream=pc?await navigator.mediaDevices.getDisplayMedia({video:true,audio:aud})
+           :await navigator.mediaDevices.getUserMedia({audio:aud});
+  const at=stream.getAudioTracks();
+  if(!at.length){stream.getTracks().forEach(t=>t.stop());stream=null;throw Error('no se compartió el audio: marca "Compartir audio" al elegir la pantalla o pestaña')}
+  if(pc)at[0].onended=()=>{if(S.src==='pc')stopMic()};
+  ctx=ctx||new(window.AudioContext||window.webkitAudioContext)();
+  await ctx.resume();
+  an=ctx.createAnalyser();an.fftSize=1024;buf=new Float32Array(1024);
+  ctx.createMediaStreamSource(new MediaStream(at)).connect(an);
+  micOn=true;$('mic').textContent='Desactivar sonido';
+}
+function stopMic(){
+  micWanted=micOn=false;
+  if(stream)stream.getTracks().forEach(t=>t.stop());
+  stream=null;$('bar').style.width=0;$('mic').textContent='Activar sonido';
+}
+async function ensureMic(){
+  if(!micWanted)return;
   try{
-    stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
-    ctx=ctx||new(window.AudioContext||window.webkitAudioContext)();
-    await ctx.resume();
-    an=ctx.createAnalyser();an.fftSize=1024;buf=new Float32Array(1024);
-    ctx.createMediaStreamSource(stream).connect(an);
-    micOn=true;$('mic').textContent='Desactivar micrófono';
-  }catch(e){st('Micrófono: '+em(e))}
+    if(ctx&&ctx.state!=='running')await ctx.resume();
+    if(!stream||stream.getTracks().some(t=>t.readyState!=='live'))await startMic();
+  }catch(e){st('Micrófono pausado: toca la pantalla para reanudar')}
+}
+$('mic').onclick=async()=>{
+  wake();
+  if(micWanted){stopMic();return}
+  try{micWanted=true;await startMic()}
+  catch(e){micWanted=false;st('Sonido: '+em(e))}
 };
+if(navigator.mediaDevices&&navigator.mediaDevices.getDisplayMedia&&!/iPhone|iPad/.test(navigator.userAgent))$('srcl').hidden=false;
+$('src').value=S.src;
+$('src').onchange=async()=>{
+  S.src=$('src').value;save();
+  if(micWanted){
+    stopMic();micWanted=true;
+    try{await startMic()}catch(e){micWanted=false;st('Sonido: '+em(e))}
+  }
+};
+
+/* ---------- Mantener vivo al volver a la app ---------- */
+async function wake(){
+  try{
+    if(navigator.wakeLock&&!wl){
+      wl=await navigator.wakeLock.request('screen');
+      wl.addEventListener('release',()=>{wl=null});
+    }
+  }catch(e){}
+}
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden)return;
+  if(ch||micWanted)wake();
+  ensureMic();reconnect();
+});
+document.addEventListener('pointerdown',ensureMic);
 </script>
 </body>
 </html>
