@@ -53,6 +53,10 @@ const S={color:'#2979ff',sens:25,floor:6,min:5,rel:85};
 try{Object.assign(S,JSON.parse(localStorage.lucesmic||'{}'))}catch(e){}
 let ch=null,dev=null,ctx,stream,an,buf,micOn=false,v=0,last='',busy=false;
 const st=t=>$('st').textContent=t;
+const U=h=>`0000${h}-0000-1000-8000-00805f9b34fb`;
+const SV=['fff0','ffe0','ffe5','ffd0','ff00'].map(U);
+const PREF=['fff3','ffe9','ffe1'].map(U);
+const em=e=>(e&&(e.message||e.name))||(typeof e==='string'?e:JSON.stringify(e));
 const save=()=>{try{localStorage.lucesmic=JSON.stringify(S)}catch(e){}};
 
 for(const k of Object.keys(S)){
@@ -72,9 +76,11 @@ const rgb=h=>[1,3,5].map(i=>parseInt(h.substr(i,2),16));
 async function send(r,g,b,key){
   busy=true;
   try{
-    await ch.writeValueWithoutResponse(new Uint8Array([0x7e,7,5,3,r,g,b,0x10,0xef]));
+    const d=new Uint8Array([0x7e,7,5,3,r,g,b,0x10,0xef]);
+    try{ch.writeValueWithoutResponse?await ch.writeValueWithoutResponse(d):await ch.writeValue(d)}
+    catch(e){await ch.writeValue(d)}
     last=key;
-  }catch(e){}
+  }catch(e){st('Error al enviar: '+em(e))}
   busy=false;
 }
 
@@ -101,15 +107,23 @@ $('con').onclick=async()=>{
   if(!navigator.bluetooth){st('Este navegador no tiene Bluetooth web. En iPhone usa Bluefy; en PC, Chrome o Edge.');return}
   try{
     st('Buscando…');
-    dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:[0xfff0,0xffe5]});
+    dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:SV});
     dev.addEventListener('gattserverdisconnected',()=>{ch=null;last='';st('Desconectado');$('con').textContent='Conectar tira'});
     const g=await dev.gatt.connect();
-    for(const [s,c] of [[0xfff0,0xfff3],[0xffe5,0xffe9]]){
-      try{ch=await(await g.getPrimaryService(s)).getCharacteristic(c);break}catch(e){}
+    let fb=null;
+    for(const su of SV){
+      let sv;try{sv=await g.getPrimaryService(su)}catch(e){continue}
+      let cs=[];try{cs=await sv.getCharacteristics()}catch(e){}
+      for(const c of cs){
+        if(PREF.includes(c.uuid)){ch=c;break}
+        if(!fb&&(!c.properties||c.properties.write||c.properties.writeWithoutResponse))fb=c;
+      }
+      if(ch)break;
     }
+    ch=ch||fb;
     if(!ch)throw Error('no encontré el canal de escritura de la tira');
     st('Conectado a '+dev.name);$('con').textContent='Conectada';
-  }catch(e){st('Error: '+e.message)}
+  }catch(e){st('Error: '+em(e))}
 };
 
 $('mic').onclick=async()=>{
@@ -124,7 +138,7 @@ $('mic').onclick=async()=>{
     an=ctx.createAnalyser();an.fftSize=1024;buf=new Float32Array(1024);
     ctx.createMediaStreamSource(stream).connect(an);
     micOn=true;$('mic').textContent='Desactivar micrófono';
-  }catch(e){st('Micrófono: '+e.message)}
+  }catch(e){st('Micrófono: '+em(e))}
 };
 </script>
 </body>
