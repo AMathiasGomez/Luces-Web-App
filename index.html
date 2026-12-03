@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Luces Mic</title>
+<style>
+:root{--bg:#0d1016;--pn:#161b24;--tx:#e9edf3;--mu:#8793a3;--ac:#2979ff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.4 system-ui,-apple-system,sans-serif;padding:max(18px,env(safe-area-inset-top)) 18px max(28px,env(safe-area-inset-bottom))}
+main{max-width:440px;margin:auto;display:grid;gap:22px}
+h1{font-size:22px;font-weight:600;margin:0}
+#sw{height:150px;border-radius:22px;background:#000;transition:box-shadow .08s}
+.row{display:grid;gap:18px}
+label{display:grid;gap:8px;color:var(--mu);font-size:14px}
+label span{display:flex;justify-content:space-between}
+label b{color:var(--tx);font-weight:500}
+input[type=range]{width:100%;accent-color:var(--ac)}
+input[type=color]{width:100%;height:46px;border:0;border-radius:10px;background:none;padding:0}
+.m{height:12px;border-radius:6px;background:#0a0c11;position:relative;overflow:hidden}
+#bar{height:100%;width:0;background:var(--mu)}
+#th{position:absolute;top:0;bottom:0;width:2px;background:#fff}
+.bt{display:grid;gap:10px}
+button{font:inherit;font-weight:600;padding:15px;border:0;border-radius:12px;background:var(--ac);color:#fff}
+button.sec{background:#252d3a}
+#st{color:var(--mu);font-size:14px;min-height:20px}
+</style>
+</head>
+<body>
+<main>
+<h1>Luces Mic</h1>
+<div id="sw"></div>
+<div class="m" title="Volumen del micrófono"><div id="bar"></div><div id="th"></div></div>
+
+<div class="row">
+<label>Color<input type="color" id="color"></label>
+<label><span>Sensibilidad <b id="sensv"></b></span><input type="range" id="sens" min="1" max="100"></label>
+<label><span>Ruido ignorado <b id="floorv"></b></span><input type="range" id="floor" min="0" max="40"></label>
+<label><span>Brillo en silencio <b id="minv"></b></span><input type="range" id="min" min="0" max="40"></label>
+<label><span>Suavizado <b id="relv"></b></span><input type="range" id="rel" min="0" max="95"></label>
+</div>
+
+<div class="bt">
+<button id="con">Conectar tira</button>
+<button id="mic" class="sec">Activar micrófono</button>
+<div id="st"></div>
+</div>
+</main>
+
+<script>
+const $=id=>document.getElementById(id);
+const S={color:'#2979ff',sens:25,floor:6,min:5,rel:85};
+try{Object.assign(S,JSON.parse(localStorage.lucesmic||'{}'))}catch(e){}
+let ch=null,dev=null,ctx,stream,an,buf,micOn=false,v=0,last='',busy=false;
+const st=t=>$('st').textContent=t;
+const save=()=>{try{localStorage.lucesmic=JSON.stringify(S)}catch(e){}};
+
+for(const k of Object.keys(S)){
+  const el=$(k);el.value=S[k];
+  const upd=()=>{
+    S[k]=el.type==='range'?+el.value:el.value;
+    const o=$(k+'v');if(o)o.textContent=S[k];
+    $('th').style.left=S.floor+'%';
+    document.documentElement.style.setProperty('--ac',S.color);
+    save();
+  };
+  el.addEventListener('input',upd);upd();
+}
+
+const rgb=h=>[1,3,5].map(i=>parseInt(h.substr(i,2),16));
+
+async function send(r,g,b,key){
+  busy=true;
+  try{
+    await ch.writeValueWithoutResponse(new Uint8Array([0x7e,7,5,3,r,g,b,0x10,0xef]));
+    last=key;
+  }catch(e){}
+  busy=false;
+}
+
+function tick(){
+  let target=1;
+  if(micOn){
+    an.getFloatTimeDomainData(buf);
+    let s=0;for(const a of buf)s+=a*a;
+    const raw=Math.min(1,Math.sqrt(s/buf.length)*S.sens*.5);
+    $('bar').style.width=raw*100+'%';
+    const f=S.floor/100,x=raw>f?(raw-f)/(1-f):0,m=S.min/100;
+    target=m+(1-m)*Math.pow(x,.7);
+  }
+  v+=(target-v)*(target>v?.7:1-S.rel/100);
+  const [r,g,b]=rgb(S.color).map(c=>Math.round(c*v));
+  $('sw').style.background=`rgb(${r},${g},${b})`;
+  $('sw').style.boxShadow=`0 0 ${60*v}px rgba(${r},${g},${b},${.6*v})`;
+  const key=r+','+g+','+b;
+  if(ch&&!busy&&key!==last)send(r,g,b,key);
+}
+setInterval(tick,40);
+
+$('con').onclick=async()=>{
+  if(!navigator.bluetooth){st('Este navegador no tiene Bluetooth web. En iPhone usa Bluefy; en PC, Chrome o Edge.');return}
+  try{
+    st('Buscando…');
+    dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:[0xfff0,0xffe5]});
+    dev.addEventListener('gattserverdisconnected',()=>{ch=null;last='';st('Desconectado');$('con').textContent='Conectar tira'});
+    const g=await dev.gatt.connect();
+    for(const [s,c] of [[0xfff0,0xfff3],[0xffe5,0xffe9]]){
+      try{ch=await(await g.getPrimaryService(s)).getCharacteristic(c);break}catch(e){}
+    }
+    if(!ch)throw Error('no encontré el canal de escritura de la tira');
+    st('Conectado a '+dev.name);$('con').textContent='Conectada';
+  }catch(e){st('Error: '+e.message)}
+};
+
+$('mic').onclick=async()=>{
+  if(micOn){
+    micOn=false;stream.getTracks().forEach(t=>t.stop());
+    $('bar').style.width=0;$('mic').textContent='Activar micrófono';return;
+  }
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+    ctx=ctx||new(window.AudioContext||window.webkitAudioContext)();
+    await ctx.resume();
+    an=ctx.createAnalyser();an.fftSize=1024;buf=new Float32Array(1024);
+    ctx.createMediaStreamSource(stream).connect(an);
+    micOn=true;$('mic').textContent='Desactivar micrófono';
+  }catch(e){st('Micrófono: '+e.message)}
+};
+</script>
+</body>
+</html>
